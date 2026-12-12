@@ -44,10 +44,10 @@
     for (const link of panel.querySelectorAll("a[href]")) {
       if (!isPreviewLink(link)) continue;
       for (const img of link.querySelectorAll("img")) {
-        if (!img.src || img.naturalWidth === 0) continue;
-        if (img.closest(".occi-has-btn")) continue;
+        if (img.naturalWidth === 0) continue;
         const r = img.getBoundingClientRect();
         if (r.width < 40 || r.height < 40) continue;
+        if (img.checkVisibility?.({ checkVisibilityCSS: true }) === false) continue;
         const area = r.width * r.height;
         if (area > bestArea) { best = img; bestArea = area; }
       }
@@ -61,6 +61,8 @@
     for (const panel of document.querySelectorAll("[data-viewer-type]")) {
       const r = panel.getBoundingClientRect();
       if (r.width < 100 || r.height < 100) continue;
+      if (r.right <= 0 || r.left >= window.innerWidth || r.bottom <= 0 || r.top >= window.innerHeight) continue;
+      if (panel.checkVisibility?.({ checkVisibilityCSS: true }) === false) continue;
 
       const img = findPreviewImageInPanel(panel);
       if (img) return img;
@@ -73,13 +75,13 @@
     let bestArea = 0;
 
     for (const img of document.querySelectorAll("img")) {
-      if (img.closest(".occi-has-btn")) continue;
-      if (!img.src || img.naturalWidth === 0) continue;
+      if (img.naturalWidth === 0) continue;
 
       const r = img.getBoundingClientRect();
       if (r.width < 300 || r.height < 200) continue;
       if (r.left < rightThreshold) continue;
       if (r.bottom < 0 || r.top > vh) continue;
+      if (img.checkVisibility?.({ checkVisibilityCSS: true }) === false) continue;
 
       const area = r.width * r.height;
       if (area > bestArea) { best = img; bestArea = area; }
@@ -109,62 +111,17 @@
     return img.parentElement;
   }
 
-  // --- At click time, find the original (non-proxy) image URL ---
+  // Resolve Instagram thumbnails using the link that wraps the preview.
+  function findInstagramShortcode(img) {
+    const link = img.closest("a[href]");
+    if (!link) return null;
 
-  function findPanelScope(btn) {
-    let scope = btn.parentElement;
-    for (let i = 0; i < 4 && scope; i++) {
-      if (scope.hasAttribute?.("data-viewer-type")) break;
-      scope = scope.parentElement;
-    }
-    return scope || btn.parentElement;
-  }
-
-  // Google only has a thumbnail for Instagram posts. If the panel links to
-  // one, return its shortcode so the background can resolve the full image.
-  function findInstagramShortcode(btn) {
-    for (const a of findPanelScope(btn).querySelectorAll("a[href]")) {
-      try {
-        const u = new URL(a.href);
-        if (u.hostname !== "www.instagram.com" && u.hostname !== "instagram.com") continue;
-        const m = u.pathname.match(/^\/(?:[^/]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]+)/);
-        if (m) return m[1];
-      } catch {}
-    }
-    return null;
-  }
-
-  function findBestImageSrc(btn) {
-    const scope = findPanelScope(btn);
-
-    let bestReal = null;
-    let bestProxy = null;
-
-    for (const img of scope.querySelectorAll("img")) {
-      if (!img.src || img.naturalWidth === 0 || img.src.startsWith("data:")) continue;
-
-      if (isProxyUrl(img.src)) {
-        bestProxy ??= img.src;
-      } else {
-        bestReal = img.src;
-      }
-    }
-
-    // Prefer the preview image itself over other proxies in the panel — the
-    // first proxy in DOM order is often the source site's favicon.
-    return bestReal || btn._targetImg?.src || bestProxy || null;
-  }
-
-  // --- Stale button cleanup ---
-
-  function cleanupStaleButtons() {
-    for (const el of document.querySelectorAll(".occi-has-btn")) {
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || !el.isConnected) {
-        el.classList.remove("occi-has-btn");
-        const btn = el.querySelector(".occi-copy-btn");
-        if (btn) btn.remove();
-      }
+    try {
+      const url = new URL(link.href);
+      if (url.hostname !== "www.instagram.com" && url.hostname !== "instagram.com") return null;
+      return url.pathname.match(/^\/(?:[^/]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]+)/)?.[1] ?? null;
+    } catch {
+      return null;
     }
   }
 
@@ -215,18 +172,20 @@
     e.stopImmediatePropagation();
 
     if (busy) return;
-    busy = true;
 
     const btn = e.currentTarget;
     const img = btn._targetImg;
-    const src = findBestImageSrc(btn);
-    const igShortcode = findInstagramShortcode(btn);
 
-    if (!src) {
+    // currentSrc includes the browser's choice from picture/srcset.
+    const src = img.currentSrc || img.src;
+    if (!src || !btn.parentElement?.contains(img)) {
       showButtonState(btn, "error");
-      busy = false;
       return;
     }
+
+    busy = true;
+    const isProxy = isProxyUrl(src);
+    const igShortcode = isProxy ? findInstagramShortcode(img) : null;
 
     if (e.altKey) {
       showButtonState(btn, "loading");
@@ -245,7 +204,7 @@
     showButtonState(btn, "loading");
 
     try {
-      if (img?.complete && img.naturalWidth > 0 && !looksLikeGif(src) && !isProxyUrl(img.src)) {
+      if (img.complete && img.naturalWidth > 0 && !looksLikeGif(src) && !isProxy) {
         try {
           await tryCanvasCopy(img);
           showButtonState(btn, "success");
@@ -283,38 +242,48 @@
 
   function attachButton(img) {
     const container = findImageContainer(img);
-    if (!container) return;
+    if (!container) return null;
 
     const pos = getComputedStyle(container).position;
     if (pos === "static") container.style.position = "relative";
-
-    container.classList.add("occi-has-btn");
 
     const btn = createCopyButton();
     btn._targetImg = img;
     container.appendChild(btn);
     btn.classList.add("occi-visible");
+    return btn;
   }
 
+  let copyButton = null;
+
   function scanAndAttach() {
-    if (!isGoogleImagesPage()) return;
-    cleanupStaleButtons();
-    const img = findPreviewImage();
-    if (img) attachButton(img);
+    const img = isGoogleImagesPage() ? findPreviewImage() : null;
+    if (copyButton?.isConnected && copyButton._targetImg === img && copyButton.parentElement.contains(img)) return;
+
+    copyButton?.remove();
+    copyButton = img ? attachButton(img) : null;
   }
 
   // --- Throttled MutationObserver ---
 
   let scanTimer = null;
-  const observer = new MutationObserver(() => {
+  function scheduleScan() {
     if (scanTimer) return;
     scanTimer = requestAnimationFrame(() => {
       scanTimer = null;
       scanAndAttach();
     });
-  });
+  }
 
   const root = document.body || document.documentElement;
-  observer.observe(root, { childList: true, subtree: true });
+  const observer = new MutationObserver(scheduleScan);
+  observer.observe(root, {
+    childList: true,
+    subtree: true,
+    attributeFilter: ["hidden", "src", "srcset"],
+  });
+  root.addEventListener("load", (event) => {
+    if (event.target instanceof HTMLImageElement) scheduleScan();
+  }, true);
   scanAndAttach();
 })();

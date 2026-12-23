@@ -5,6 +5,10 @@
 
   const PROXY_HOSTS = new Set(["encrypted-tbn0.gstatic.com", "encrypted-tbn1.gstatic.com", "encrypted-tbn2.gstatic.com", "encrypted-tbn3.gstatic.com"]);
 
+  // Google shows a thumbnail first and swaps in the original once it loads.
+  // A click before that waits until the preview has been open this long.
+  const ORIGINAL_WAIT_MS = 3000;
+
   function isGoogleImagesPage() {
     const params = new URLSearchParams(window.location.search);
     return params.get("udm") === "2" || params.get("tbm") === "isch";
@@ -37,23 +41,25 @@
     return false;
   }
 
-  function findPreviewImageInPanel(panel) {
+  function findLargestVisibleImage(imgs) {
     let best = null;
     let bestArea = 0;
 
-    for (const link of panel.querySelectorAll("a[href]")) {
-      if (!isPreviewLink(link)) continue;
-      for (const img of link.querySelectorAll("img")) {
-        if (img.naturalWidth === 0) continue;
-        const r = img.getBoundingClientRect();
-        if (r.width < 40 || r.height < 40) continue;
-        if (img.checkVisibility?.({ checkVisibilityCSS: true }) === false) continue;
-        const area = r.width * r.height;
-        if (area > bestArea) { best = img; bestArea = area; }
-      }
+    for (const img of imgs) {
+      if (img.naturalWidth === 0) continue;
+      const r = img.getBoundingClientRect();
+      if (r.width < 40 || r.height < 40) continue;
+      if (img.checkVisibility?.({ checkVisibilityCSS: true }) === false) continue;
+      const area = r.width * r.height;
+      if (area > bestArea) { best = img; bestArea = area; }
     }
 
     return best;
+  }
+
+  function findPreviewImageInPanel(panel) {
+    const links = [...panel.querySelectorAll("a[href]")].filter(isPreviewLink);
+    return findLargestVisibleImage(links.flatMap((link) => [...link.querySelectorAll("img")]));
   }
 
   function findPreviewImage() {
@@ -162,6 +168,35 @@
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
   }
 
+  // --- Pick the image to copy at click time ---
+
+  function previewHref(img) {
+    return img.closest("a[href]")?.href ?? null;
+  }
+
+  // Scans can lag behind Google's thumbnail → original swap, so look at what is
+  // visible now, as long as it still belongs to this button's preview.
+  function currentPreviewImage(btn) {
+    const img = btn.isConnected ? findLargestVisibleImage(btn.parentElement.querySelectorAll("img")) : null;
+    return img && previewHref(img) === btn._previewHref ? img : null;
+  }
+
+  // Falls back to the thumbnail if the original never shows up. Instagram posts
+  // only ever get a thumbnail here; the background resolves those separately.
+  async function resolvePreviewImage(btn) {
+    const deadline = btn._attachedAt + ORIGINAL_WAIT_MS;
+    let img = currentPreviewImage(btn);
+
+    while (img && isProxyUrl(img.currentSrc || img.src) && !findInstagramShortcode(img) && performance.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const next = currentPreviewImage(btn);
+      if (!next && !btn.isConnected) break;
+      img = next || img;
+    }
+
+    return img;
+  }
+
   // --- Click handler ---
 
   let busy = false;
@@ -174,36 +209,26 @@
     if (busy) return;
 
     const btn = e.currentTarget;
-    const img = btn._targetImg;
-
-    // currentSrc includes the browser's choice from picture/srcset.
-    const src = img.currentSrc || img.src;
-    if (!src || !btn.parentElement?.contains(img)) {
-      showButtonState(btn, "error");
-      return;
-    }
+    const { altKey } = e;
 
     busy = true;
-    const isProxy = isProxyUrl(src);
-    const igShortcode = isProxy ? findInstagramShortcode(img) : null;
-
-    if (e.altKey) {
-      showButtonState(btn, "loading");
-      try {
-        const response = await chrome.runtime.sendMessage({ action: "downloadImage", src, igShortcode });
-        showButtonState(btn, response?.success ? "success" : "error");
-      } catch (err) {
-        console.error("[One-Click Copy Image]", err);
-        showButtonState(btn, "error");
-      } finally {
-        busy = false;
-      }
-      return;
-    }
-
     showButtonState(btn, "loading");
 
     try {
+      const img = await resolvePreviewImage(btn);
+      // currentSrc includes the browser's choice from picture/srcset.
+      const src = img?.currentSrc || img?.src;
+      if (!src) throw new Error("No preview image found");
+
+      const isProxy = isProxyUrl(src);
+      const igShortcode = isProxy ? findInstagramShortcode(img) : null;
+
+      if (altKey) {
+        const response = await chrome.runtime.sendMessage({ action: "downloadImage", src, igShortcode });
+        showButtonState(btn, response?.success ? "success" : "error");
+        return;
+      }
+
       if (img.complete && img.naturalWidth > 0 && !looksLikeGif(src) && !isProxy) {
         try {
           await tryCanvasCopy(img);
@@ -248,7 +273,8 @@
     if (pos === "static") container.style.position = "relative";
 
     const btn = createCopyButton();
-    btn._targetImg = img;
+    btn._previewHref = previewHref(img);
+    btn._attachedAt = performance.now();
     container.appendChild(btn);
     btn.classList.add("occi-visible");
     return btn;
@@ -258,7 +284,10 @@
 
   function scanAndAttach() {
     const img = isGoogleImagesPage() ? findPreviewImage() : null;
-    if (copyButton?.isConnected && copyButton._targetImg === img && copyButton.parentElement.contains(img)) return;
+
+    // Same preview: keep the button (and its progress state) through the
+    // thumbnail → original swap.
+    if (img && copyButton?.isConnected && copyButton.parentElement.contains(img) && copyButton._previewHref === previewHref(img)) return;
 
     copyButton?.remove();
     copyButton = img ? attachButton(img) : null;

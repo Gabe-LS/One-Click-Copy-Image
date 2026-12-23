@@ -1,7 +1,7 @@
 .occi-copy-btn {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 16px;
+  left: 16px;
   z-index: 10000;
   display: flex;
   align-items: center;

@@ -19,6 +19,11 @@ const handlers = {
   fetchImage: (msg) => withHiResSource(msg, fetchImage),
   downloadImage: (msg) => withHiResSource(msg, downloadImage),
   downloadGif: (msg) => downloadGif(msg.src, msg.filename),
+  gifHelperStatus: async () => ({ status: await gifHelperStatus() }),
+  openGifSetup: async () => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("gif-setup.html") });
+    return { success: true };
+  },
 };
 
 // Try a higher-resolution source first (currently: Instagram posts), and fall
@@ -112,6 +117,7 @@ async function fetchImage(src) {
         isGif: true,
         copied: false,
         downloaded: dlResult.success,
+        helper: await classifyHelper(nativeResult.hostError),
         error: dlResult.error,
       };
     }
@@ -136,24 +142,41 @@ async function fetchImage(src) {
   }
 }
 
-function copyGifNative(base64) {
+// hostError is set when the browser couldn't talk to the helper at all, as
+// opposed to the helper answering that something went wrong.
+function sendToHelper(message) {
   return new Promise((resolve) => {
+    const fail = (error) => resolve({ success: false, error, hostError: error });
     try {
-      chrome.runtime.sendNativeMessage(
-        NATIVE_HOST,
-        { action: "copyGif", base64 },
-        (response) => {
-          if (chrome.runtime.lastError) {
-            resolve({ success: false, error: chrome.runtime.lastError.message });
-          } else {
-            resolve(response || { success: false, error: "No response" });
-          }
-        }
-      );
+      chrome.runtime.sendNativeMessage(NATIVE_HOST, message, (response) => {
+        if (chrome.runtime.lastError) fail(chrome.runtime.lastError.message);
+        else if (!response) fail("No response");
+        else resolve(response);
+      });
     } catch (err) {
-      resolve({ success: false, error: err.message });
+      fail(err.message);
     }
   });
+}
+
+function copyGifNative(base64) {
+  return sendToHelper({ action: "copyGif", base64 });
+}
+
+// Helpers answer an unknown action with an error and do nothing else, so any
+// answer at all means the helper is installed and allows this extension.
+async function gifHelperStatus() {
+  const { hostError } = await sendToHelper({ action: "ping" });
+  return classifyHelper(hostError);
+}
+
+// "ready", "missing" (running the installer would fix it) or "unavailable".
+async function classifyHelper(hostError) {
+  if (!hostError) return "ready";
+  // Not installed, or installed for a different extension ID.
+  if (!/not found|forbidden/i.test(hostError)) return "unavailable";
+  const { os } = await chrome.runtime.getPlatformInfo();
+  return os === "mac" || os === "win" ? "missing" : "unavailable";
 }
 
 async function downloadImage(src) {

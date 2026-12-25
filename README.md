@@ -23,7 +23,7 @@ Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/one
 
 **Instagram results:** Google only has a small thumbnail for Instagram posts, so the extension fetches the full-resolution image (typically 1080–1440px wide) from the post's public embed page instead.
 
-**For animated GIFs:** Without the optional helper below, GIFs are saved to your Downloads folder instead of copied to the clipboard. The button still turns green — check your Downloads.
+**For animated GIFs:** Without the optional helper below, GIFs can't be copied, so the button says **Download** and saves the GIF to your Downloads folder. It turns blue when the GIF is saved; green always means the image is on your clipboard. Click **Enable GIF copy** next to the button for setup steps with your extension ID already filled in.
 
 ## Animated GIF clipboard support (optional)
 

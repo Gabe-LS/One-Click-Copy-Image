@@ -3,6 +3,8 @@
 
   const COPY_ICON = `<svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>`;
 
+  const DOWNLOAD_ICON = `<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>`;
+
   const PROXY_HOSTS = new Set(["encrypted-tbn0.gstatic.com", "encrypted-tbn1.gstatic.com", "encrypted-tbn2.gstatic.com", "encrypted-tbn3.gstatic.com"]);
 
   // Google shows a thumbnail first and swaps in the original once it loads.
@@ -136,19 +138,79 @@
   function createCopyButton() {
     const btn = document.createElement("button");
     btn.className = "occi-copy-btn";
-    btn.innerHTML = COPY_ICON + "<span>Copy</span>";
-    btn.title = "Copy image to clipboard";
+    setDownloadMode(btn, false);
     btn.addEventListener("click", handleCopyClick);
     return btn;
   }
 
+  // Without the native helper, GIFs can only be saved to Downloads. The button
+  // says so, and offers the setup page if installing the helper would fix it.
+  function setDownloadMode(btn, on, offerSetup = false) {
+    if (btn._downloadMode !== on) {
+      btn._downloadMode = on;
+      btn.classList.toggle("occi-download", on);
+      btn.innerHTML = on ? DOWNLOAD_ICON + "<span>Download</span>" : COPY_ICON + "<span>Copy</span>";
+      btn.title = on ? "Save GIF to your Downloads folder" : "Copy image to clipboard";
+    }
+
+    if (offerSetup && !btn._setupBtn) {
+      const setup = document.createElement("button");
+      setup.className = "occi-setup-btn";
+      setup.textContent = "Enable GIF copy";
+      setup.title = "Set up the free helper that copies animated GIFs";
+      setup.style.left = `${btn.offsetLeft + btn.offsetWidth + 8}px`;
+      setup.addEventListener("click", handleSetupClick);
+      btn.after(setup);
+      btn._setupBtn = setup;
+    } else if (!offerSetup && btn._setupBtn) {
+      btn._setupBtn.remove();
+      btn._setupBtn = null;
+    }
+  }
+
+  function handleSetupClick(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    chrome.runtime.sendMessage({ action: "openGifSetup" })
+      .catch((err) => console.error("[One-Click Copy Image]", err));
+  }
+
+  // Asked once per page, and only when a GIF preview is opened.
+  let gifHelper = null;
+
+  async function askGifHelperStatus() {
+    try {
+      return (await chrome.runtime.sendMessage({ action: "gifHelperStatus" })).status;
+    } catch {
+      return "ready"; // Unknown: keep "Copy"; the click result corrects it.
+    }
+  }
+
+  async function detectGif(btn) {
+    if (btn._gifChecked) return;
+    // Includes the original while Google still has it hidden behind the thumbnail.
+    const imgs = [...btn.parentElement.querySelectorAll("img")];
+    if (!imgs.some((img) => looksLikeGif(img.currentSrc || img.src))) return;
+
+    btn._gifChecked = true;
+    gifHelper ??= askGifHelperStatus();
+    const status = await gifHelper;
+    // A click may have finished meanwhile; its result is more reliable.
+    if (status !== "ready" && !btn._clickDecided && btn.isConnected) {
+      setDownloadMode(btn, true, status === "missing");
+    }
+  }
+
+  // "success" (green) means the image is on the clipboard; "saved" (blue) means
+  // it went to the Downloads folder.
   function showButtonState(btn, state) {
-    btn.classList.remove("occi-loading", "occi-success", "occi-error");
+    btn.classList.remove("occi-loading", "occi-success", "occi-saved", "occi-error");
     if (state === "loading") {
       void btn.offsetWidth;
       btn.classList.add("occi-loading");
     } else if (state) {
-      btn.classList.add(state === "success" ? "occi-success" : "occi-error");
+      btn.classList.add(`occi-${state}`);
     }
     clearTimeout(btn._resetTimer);
     if (state && state !== "loading") {
@@ -225,7 +287,7 @@
 
       if (altKey) {
         const response = await chrome.runtime.sendMessage({ action: "downloadImage", src, igShortcode });
-        showButtonState(btn, response?.success ? "success" : "error");
+        showButtonState(btn, response?.success ? "saved" : "error");
         return;
       }
 
@@ -241,10 +303,20 @@
 
       if (!response?.success) throw new Error(response?.error || "Fetch failed");
 
+      btn._clickDecided = true;
+
+      if (response.isGif && !response.copied) {
+        gifHelper = Promise.resolve(response.helper);
+        setDownloadMode(btn, true, response.helper === "missing");
+        if (!response.downloaded) throw new Error(response.error || "GIF copy/download failed");
+        showButtonState(btn, "saved");
+        return;
+      }
+
+      setDownloadMode(btn, false);
+
       if (response.isGif) {
-        if (!response.copied && !response.downloaded) {
-          throw new Error(response.error || "GIF copy/download failed");
-        }
+        gifHelper = Promise.resolve("ready");
       } else {
         const raw = atob(response.pngBase64);
         const bytes = new Uint8Array(raw.length);
@@ -287,10 +359,15 @@
 
     // Same preview: keep the button (and its progress state) through the
     // thumbnail → original swap.
-    if (img && copyButton?.isConnected && copyButton.parentElement.contains(img) && copyButton._previewHref === previewHref(img)) return;
+    const samePreview = img && copyButton?.isConnected && copyButton.parentElement.contains(img) && copyButton._previewHref === previewHref(img);
 
-    copyButton?.remove();
-    copyButton = img ? attachButton(img) : null;
+    if (!samePreview) {
+      copyButton?._setupBtn?.remove();
+      copyButton?.remove();
+      copyButton = img ? attachButton(img) : null;
+    }
+
+    if (copyButton) detectGif(copyButton);
   }
 
   // --- Throttled MutationObserver ---

@@ -9,8 +9,10 @@
 </head>
 <body>
   <main>
-    <h1>Enable GIF copy</h1>
-    <p>Browsers can't put animated GIFs on the clipboard, so the extension saves them to Downloads instead. A small free helper on your computer lets it copy them with the animation intact. You don't need an admin password.</p>
+    <h1 id="title">Enable GIF copy</h1>
+    <p id="intro">Browsers can't put animated GIFs on the clipboard, so the extension saves them to Downloads instead. A small free helper on your computer lets it copy them with the animation intact. You don't need an admin password.</p>
+
+    <p id="reconnect" hidden>The GIF helper is installed on this computer, but it's set up for a different copy of this extension, such as the Web Store version instead of one you loaded yourself. Run the installer again to add this copy. Copies that already work will keep working.</p>
 
     <div class="tabs" role="group" aria-label="Operating system">
       <button type="button" data-os="mac">Mac</button>

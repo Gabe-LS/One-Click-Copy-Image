@@ -143,9 +143,15 @@
     return btn;
   }
 
+  // Link shown next to the button, for the states that the installer can fix.
+  const SETUP_LINKS = {
+    missing: { text: "Enable GIF copy", title: "Set up the free helper that copies animated GIFs" },
+    mismatch: { text: "Reconnect GIF helper", title: "The GIF helper is installed, but for a different copy of this extension" },
+  };
+
   // Without the native helper, GIFs can only be saved to Downloads. The button
-  // says so, and offers the setup page if installing the helper would fix it.
-  function setDownloadMode(btn, on, offerSetup = false) {
+  // says so, and links to the setup page if that would fix it.
+  function setDownloadMode(btn, on, helperStatus) {
     if (btn._downloadMode !== on) {
       btn._downloadMode = on;
       btn.classList.toggle("occi-download", on);
@@ -153,26 +159,28 @@
       btn.title = on ? "Save GIF to your Downloads folder" : "Copy image to clipboard";
     }
 
-    if (offerSetup && !btn._setupBtn) {
-      const setup = document.createElement("button");
-      setup.className = "occi-setup-btn";
-      setup.textContent = "Enable GIF copy";
-      setup.title = "Set up the free helper that copies animated GIFs";
-      setup.style.left = `${btn.offsetLeft + btn.offsetWidth + 8}px`;
-      setup.addEventListener("click", handleSetupClick);
-      btn.after(setup);
-      btn._setupBtn = setup;
-    } else if (!offerSetup && btn._setupBtn) {
+    const link = on ? SETUP_LINKS[helperStatus] : undefined;
+    if (btn._setupBtn && btn._setupBtn.textContent !== link?.text) {
       btn._setupBtn.remove();
       btn._setupBtn = null;
     }
+    if (link && !btn._setupBtn) {
+      const setup = document.createElement("button");
+      setup.className = "occi-setup-btn";
+      setup.textContent = link.text;
+      setup.title = link.title;
+      setup.style.left = `${btn.offsetLeft + btn.offsetWidth + 8}px`;
+      setup.addEventListener("click", (e) => handleSetupClick(e, helperStatus === "mismatch"));
+      btn.after(setup);
+      btn._setupBtn = setup;
+    }
   }
 
-  function handleSetupClick(e) {
+  function handleSetupClick(e, reconnect) {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
-    chrome.runtime.sendMessage({ action: "openGifSetup" })
+    chrome.runtime.sendMessage({ action: "openGifSetup", reconnect })
       .catch((err) => console.error("[One-Click Copy Image]", err));
   }
 
@@ -198,7 +206,7 @@
     const status = await gifHelper;
     // A click may have finished meanwhile; its result is more reliable.
     if (status !== "ready" && !btn._clickDecided && btn.isConnected) {
-      setDownloadMode(btn, true, status === "missing");
+      setDownloadMode(btn, true, status);
     }
   }
 
@@ -307,7 +315,7 @@
 
       if (response.isGif && !response.copied) {
         gifHelper = Promise.resolve(response.helper);
-        setDownloadMode(btn, true, response.helper === "missing");
+        setDownloadMode(btn, true, response.helper);
         if (!response.downloaded) throw new Error(response.error || "GIF copy/download failed");
         showButtonState(btn, "saved");
         return;

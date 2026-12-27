@@ -35,5 +35,12 @@ copyButton.addEventListener("click", async () => {
   setTimeout(() => { copyButton.textContent = "Copy command"; }, 2000);
 });
 
+if (location.search === "?reconnect") {
+  document.getElementById("title").textContent = "Reconnect the GIF helper";
+  document.title = "Reconnect the GIF helper — One-Click Copy Image";
+  document.getElementById("intro").hidden = true;
+  document.getElementById("reconnect").hidden = false;
+}
+
 show("mac");
 chrome.runtime.getPlatformInfo().then(({ os }) => { if (os === "win") show("win"); });

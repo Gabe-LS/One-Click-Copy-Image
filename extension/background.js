@@ -20,8 +20,8 @@ const handlers = {
   downloadImage: (msg) => withHiResSource(msg, downloadImage),
   downloadGif: (msg) => downloadGif(msg.src, msg.filename),
   gifHelperStatus: async () => ({ status: await gifHelperStatus() }),
-  openGifSetup: async () => {
-    await chrome.tabs.create({ url: chrome.runtime.getURL("gif-setup.html") });
+  openGifSetup: async ({ reconnect }) => {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("gif-setup.html") + (reconnect ? "?reconnect" : "") });
     return { success: true };
   },
 };
@@ -170,13 +170,15 @@ async function gifHelperStatus() {
   return classifyHelper(hostError);
 }
 
-// "ready", "missing" (running the installer would fix it) or "unavailable".
+// "ready", "missing" (not installed), "mismatch" (installed, but registered for
+// another extension ID) or "unavailable". The installer fixes the middle two.
 async function classifyHelper(hostError) {
   if (!hostError) return "ready";
-  // Not installed, or installed for a different extension ID.
-  if (!/not found|forbidden/i.test(hostError)) return "unavailable";
   const { os } = await chrome.runtime.getPlatformInfo();
-  return os === "mac" || os === "win" ? "missing" : "unavailable";
+  if (os !== "mac" && os !== "win") return "unavailable";
+  if (/forbidden/i.test(hostError)) return "mismatch";
+  if (/not found/i.test(hostError)) return "missing";
+  return "unavailable";
 }
 
 async function downloadImage(src) {

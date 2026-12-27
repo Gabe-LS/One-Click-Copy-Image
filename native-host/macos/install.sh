@@ -88,11 +88,17 @@ confirm() {
   esac
 }
 
+# Older installs left no copy in $INSTALL_DIR, so also read what each browser has
+# registered. Otherwise a reinstall drops IDs that currently work.
 get_existing_ids() {
-  local manifest_file="$INSTALL_DIR/$HOST_NAME.json"
-  if [ -f "$manifest_file" ]; then
-    grep -oE 'chrome-extension://[a-z]{32}/?' "$manifest_file" | sed 's|chrome-extension://||;s|/||' || true
-  fi
+  local manifests=("$INSTALL_DIR/$HOST_NAME.json")
+  local entry
+  for entry in "${BROWSERS[@]}"; do
+    manifests+=("$HOME/Library/Application Support/${entry%%:*}/NativeMessagingHosts/$HOST_NAME.json")
+  done
+  # Missing files are expected.
+  { grep -ohE 'chrome-extension://[a-z]{32}/?' "${manifests[@]}" 2>/dev/null || true; } \
+    | sed 's|chrome-extension://||;s|/||' | sort -u
 }
 
 uninstall() {

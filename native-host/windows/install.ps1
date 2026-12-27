@@ -103,14 +103,26 @@ function Confirm-Action($prompt) {
     return $answer -match '^[yY]$'
 }
 
+# Also reads what each browser has registered: an install that left no copy in
+# $InstallDir would otherwise lose IDs that currently work.
 function Get-ExistingIds {
-    $manifestFile = "$InstallDir\$HostName.json"
-    if (Test-Path $manifestFile) {
-        $content = Get-Content $manifestFile -Raw
-        $ids = [regex]::Matches($content, 'chrome-extension://([a-z]{32})/') | ForEach-Object { $_.Groups[1].Value }
-        return @($ids)
+    $manifestFiles = @("$InstallDir\$HostName.json")
+    foreach ($regPath in $BrowserRegPaths.Values) {
+        $registered = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).'(default)'
+        if ($registered) { $manifestFiles += $registered }
     }
-    return @()
+    foreach ($dir in $BrowserManifestDirs.Values) {
+        $manifestFiles += "$dir\$HostName.json"
+    }
+
+    $ids = @()
+    foreach ($file in ($manifestFiles | Select-Object -Unique)) {
+        $content = Get-Content $file -Raw -ErrorAction SilentlyContinue
+        if ($content) {
+            $ids += [regex]::Matches($content, 'chrome-extension://([a-z]{32})/') | ForEach-Object { $_.Groups[1].Value }
+        }
+    }
+    return @($ids | Select-Object -Unique)
 }
 
 function Do-Uninstall {

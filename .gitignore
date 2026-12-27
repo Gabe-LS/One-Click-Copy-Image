@@ -2,6 +2,7 @@ node_modules/
 .chrome-profile/
 test-profile/
 test-profile-brave/
+test-profile-signed-in/
 screenshots/
 test-results/
 .DS_Store

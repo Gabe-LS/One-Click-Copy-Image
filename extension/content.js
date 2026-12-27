@@ -169,11 +169,64 @@
       setup.className = "occi-setup-btn";
       setup.textContent = link.text;
       setup.title = link.title;
-      setup.style.left = `${btn.offsetLeft + btn.offsetWidth + 8}px`;
       setup.addEventListener("click", (e) => handleSetupClick(e, helperStatus === "mismatch"));
       btn.after(setup);
       btn._setupBtn = setup;
     }
+    if (btn.isConnected) placeButtons(btn);
+  }
+
+  // --- Placement ---
+  // Some accounts get a layout where Google's Back / Previous / Next / More /
+  // Close buttons float over the image. Fit in around whatever is there, found
+  // by position rather than by class name.
+
+  const BUTTON_INSET = 16;
+  const BUTTON_GAP = 8;
+
+  function placeButtons(btn) {
+    const box = btn.parentElement.getBoundingClientRect();
+    const panel = btn.closest("[data-viewer-type]");
+    const dialog = btn.closest("[role=dialog]");
+    // Google's buttons can stay put while the panel scrolls; don't chase them.
+    if (panel && dialog && panel.getBoundingClientRect().top < dialog.getBoundingClientRect().top - 2) return;
+
+    const row = [...(panel || btn.parentElement).querySelectorAll("button, [role=button]")]
+      .filter((el) => el !== btn && el !== btn._setupBtn && el.checkVisibility?.({ checkVisibilityCSS: true }) !== false)
+      .map((el) => el.getBoundingClientRect())
+      .map((r) => ({ left: r.left - box.left, right: r.right - box.left, top: r.top - box.top, bottom: r.bottom - box.top }))
+      .filter((r) => r.right > r.left && r.right > 0 && r.left < box.width && r.bottom > 0 && r.top < BUTTON_INSET + btn.offsetHeight)
+      .sort((a, b) => a.left - b.left);
+
+    let left = BUTTON_INSET;
+    let top = BUTTON_INSET;
+    if (row.length) {
+      left = Math.min(Math.max(box.width - Math.max(...row.map((r) => r.right)), BUTTON_GAP), 2 * BUTTON_INSET);
+      top = Math.max(Math.min(...row.map((r) => r.top)), BUTTON_GAP);
+    }
+    const nextRow = top + btn.offsetHeight + BUTTON_GAP;
+
+    // First free spot in Google's row, or null if there is no room left.
+    const fit = (start, width) => {
+      for (const r of row) {
+        if (start < r.right + BUTTON_GAP && start + width > r.left - BUTTON_GAP) start = r.right + BUTTON_GAP;
+      }
+      return start + width <= box.width - BUTTON_GAP ? start : null;
+    };
+
+    const btnLeft = fit(left, btn.offsetWidth);
+    moveTo(btn, btnLeft ?? left, btnLeft === null ? nextRow : top);
+
+    const setup = btn._setupBtn;
+    if (!setup) return;
+    const setupLeft = btnLeft === null ? null : fit(btnLeft + btn.offsetWidth + BUTTON_GAP, setup.offsetWidth);
+    if (setupLeft !== null) moveTo(setup, setupLeft, top);
+    else moveTo(setup, btnLeft ?? left, btnLeft === null ? nextRow + btn.offsetHeight + BUTTON_GAP : nextRow);
+  }
+
+  function moveTo(el, left, top) {
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
   }
 
   function handleSetupClick(e, reconnect) {
@@ -373,9 +426,16 @@
       copyButton?._setupBtn?.remove();
       copyButton?.remove();
       copyButton = img ? attachButton(img) : null;
+
+      // Google shows and hides Back by changing a class on the panel.
+      const dialog = copyButton?.closest("[role=dialog]");
+      if (dialog) panelObserver.observe(dialog, { attributes: true, attributeFilter: ["class"] });
     }
 
-    if (copyButton) detectGif(copyButton);
+    if (copyButton) {
+      placeButtons(copyButton);
+      detectGif(copyButton);
+    }
   }
 
   // --- Throttled MutationObserver ---
@@ -388,6 +448,9 @@
       scanAndAttach();
     });
   }
+
+  const panelObserver = new MutationObserver(scheduleScan);
+  window.addEventListener("resize", scheduleScan);
 
   const root = document.body || document.documentElement;
   const observer = new MutationObserver(scheduleScan);

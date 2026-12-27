@@ -11,18 +11,15 @@
   padding: 0 14px;
   border: none;
   border-radius: 20px;
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.42); /* same as Google's own preview buttons */
   color: #fff;
   font-family: "Google Sans", Roboto, Arial, sans-serif;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.2s, transform 0.15s;
+  transition: opacity 0.2s;
   pointer-events: none;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
   user-select: none;
   line-height: 1;
   overflow: hidden;
@@ -55,12 +52,7 @@
 }
 
 .occi-copy-btn:hover {
-  background: rgba(0, 0, 0, 0.85);
-  transform: scale(1.05);
-}
-
-.occi-copy-btn:active {
-  transform: scale(0.95);
+  background: rgba(0, 0, 0, 0.6);
 }
 
 .occi-copy-btn.occi-loading::before {
@@ -101,7 +93,7 @@
   padding: 0 14px;
   border: none;
   border-radius: 20px;
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.42); /* same as Google's own preview buttons */
   color: #fff;
   font-family: "Google Sans", Roboto, Arial, sans-serif;
   font-size: 13px;
@@ -110,13 +102,10 @@
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .occi-setup-btn:hover {
-  background: rgba(0, 0, 0, 0.85);
+  background: rgba(0, 0, 0, 0.6);
 }
 
 .occi-copy-btn.occi-error {
